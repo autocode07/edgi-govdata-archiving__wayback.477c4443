@@ -529,7 +529,7 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
         if response is not None:
             delay = _utils.parse_retry_after(response.headers.get('Retry-After')) or delay
             if response.status_code == 429 and delay == 0:
-                delay = DEFAULT_RATE_LIMIT_DELAY
+                pass
 
         # No default backoff on the first retry.
         if retries > 0:
