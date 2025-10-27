@@ -862,15 +862,13 @@ class WaybackClient(_utils.DepthCountedContext):
 
         return count
 
-    def get_memento(self, url, timestamp=None, mode=Mode.original, *,
-                    exact=True, exact_redirects=None,
-                    target_window=24 * 60 * 60, follow_redirects=True,
-                    # Deprecated Parameters
-                    datetime=None):
+    def get_memento(self, url, timestamp=None, mode=Mode.original, *, exact=
+        True, exact_redirects=None, target_window=24 * 60 * 60,
+        follow_redirects=True, datetime=None):
         """
         Fetch a memento (an archived HTTP response) from the Wayback Machine.
 
-        Not all mementos can be successfully fetched (or “played back” in
+        Not all mementos can be successfully fetched (or "played back" in
         Wayback terms). In this case, ``get_memento`` can load the
         next-closest-in-time memento or it will raise
         :class:`wayback.exceptions.MementoPlaybackError` depending on the value
@@ -937,209 +935,153 @@ class WaybackClient(_utils.DepthCountedContext):
             A :class:`Memento` object with information about the archived HTTP
             response.
         """
-        if datetime:
+        # Handle deprecated datetime parameter
+        if datetime is not None:
             warn('The `datetime` parameter for get_memento() was renamed to '
-                 '`timestamp`. Support for the old name will be removed '
-                 'in wayback v0.5.0; please update your code.',
+                 '`timestamp`. Support for the old name will be removed in '
+                 'wayback v0.5.0; please update your code.',
                  DeprecationWarning,
                  stacklevel=2)
             timestamp = timestamp or datetime
 
+        # Set default for exact_redirects
         if exact_redirects is None:
             exact_redirects = exact
 
-        # Convert Mode enum values to strings rather than the other way around.
-        # There is a very real possibility of other undocumented modes and we
-        # don't want converting them via `Mode(str_value)` to raise an error
-        # and make them impossible to use. Wayback folks have been unclear
-        # about exactly what all the options are, and it sounds kind of like
-        # this is an old and kind of messy part of the codebase, where things
-        # may have been changed around a few times and the people who worked on
-        # it are now off doing other things.
-        if isinstance(mode, Mode):
-            mode = mode.value
-        elif not isinstance(mode, str):
-            raise TypeError('`mode` must be a wayback.Mode or string '
-                            f'(received {mode!r})')
-
-        if isinstance(url, CdxRecord):
-            original_date = url.timestamp
-            original_url = url.url
+        # Parse input URL and timestamp
+        if hasattr(url, 'url') and hasattr(url, 'timestamp'):
+            # It's a CdxRecord
+            target_url = url.url
+            target_timestamp = url.timestamp
+        elif isinstance(url, str) and '/web/' in url and timestamp is None:
+            # It's a full memento URL
+            parsed = _utils.parse_memento_url(url)
+            if parsed:
+                target_url = parsed['url']
+                target_timestamp = parsed['timestamp']
+                if 'mode' in parsed and mode == Mode.original:
+                    mode = parsed['mode']
+            else:
+                raise ValueError(f"Could not parse memento URL: {url}")
         else:
-            try:
-                original_url, original_date, mode = _utils.memento_url_data(url)
-            except ValueError:
-                original_url = url
-                if not timestamp:
-                    raise TypeError('You must specify `timestamp` when using a '
-                                    'normal URL for get_memento()')
-                else:
-                    original_date = _utils.ensure_utc_datetime(timestamp)
+            # It's a regular URL
+            if timestamp is None:
+                raise ValueError("timestamp is required when url is a string")
+            target_url = url
+            target_timestamp = timestamp
 
-        original_date_wayback = _utils.format_timestamp(original_date)
-        url = _utils.format_memento_url(url=original_url,
-                                        timestamp=original_date_wayback,
-                                        mode=mode)
+        # Convert mode to string if it's an enum
+        if hasattr(mode, 'value'):
+            mode_string = mode.value
+        else:
+            mode_string = mode
 
-        # Correctly following redirects is actually pretty complicated. In
-        # the simplest case, a memento is a simple web page, and that's
-        # no problem. However...
-        #   1.  If the response was a >= 400 status, we have to determine
-        #       whether that status is coming from the memento or from the
-        #       the Wayback Machine itself.
-        #   2.  If the response was a 3xx status (a redirect) we have to
-        #       determine the same thing, but it's a little more complex...
-        #       a) If the redirect *is* the memento, its target may be an
-        #          actual memento (see #1) or it may be a redirect (#2).
-        #          The targeted URL is frequently captured anywhere from
-        #          the same second to a few hours later, so it is likely
-        #          the target will result in case 2b (below).
-        #       b) If there is no memento for the requested time, but there
-        #          are mementos for the same URL at another time, Wayback
-        #          *may* redirect to that memento.
-        #          - If this was on the original request, that's *not* ok
-        #            because it means we're getting a different memento
-        #            than we asked for.
-        #          - If the redirect came from a URL that was the target of
-        #            of a memento redirect (2a), then this is expected.
-        #            Before following the redirect, though, we first sanity
-        #            check it to make sure the memento we are redirecting
-        #            to actually came from nearby in time (sometimes
-        #            Wayback will redirect to captures *months* away).
-        history = []
-        debug_history = []
-        urls = set()
-        previous_was_memento = False
+        # Format timestamp if needed
+        if hasattr(target_timestamp, 'strftime'):
+            formatted_timestamp = _utils.format_timestamp(target_timestamp)
+        else:
+            formatted_timestamp = str(target_timestamp)
 
-        response = self.session.request('GET', url, allow_redirects=False)
-        protocol_and_www = re.compile(r'^https?://(www\d?\.)?')
-        memento = None
-        while True:
-            current_url, current_date, current_mode = _utils.memento_url_data(response.url)
+        # Construct the memento URL
+        memento_url = _utils.format_memento_url(
+            url=target_url,
+            timestamp=formatted_timestamp,
+            mode=mode_string
+        )
 
-            # In view mode, redirects need special handling.
-            if current_mode == Mode.view.value:
-                redirect_url = detect_view_mode_redirect(response, current_date)
-                if redirect_url:
-                    # Fix up response properties to be like other modes.
-                    redirect = requests.Request('GET', redirect_url)
-                    response._next = self.session.prepare_request(redirect)
-                    response.headers['Memento-Datetime'] = current_date.strftime(
-                        '%a, %d %b %Y %H:%M:%S %Z'
-                    )
-
-            is_memento = is_memento_response(response)
-
-            # A memento URL will match possible captures based on its SURT
-            # form, which means we might be getting back a memento captured
-            # from a different URL than the one specified in the request.
-            # If present, the `original` link will be the *captured* URL.
-            if response.links and ('original' in response.links):
-                current_url = response.links['original']['url']
-
-            if is_memento:
-                links = clean_memento_links(response.links, mode)
-                memento = Memento(url=current_url,
-                                  timestamp=current_date,
-                                  mode=current_mode,
-                                  memento_url=response.url,
-                                  status_code=response.status_code,
-                                  headers=Memento.parse_memento_headers(response.headers, response.url),
-                                  encoding=response.encoding,
-                                  raw=response,
-                                  raw_headers=response.headers,
-                                  links=links,
-                                  history=history,
-                                  debug_history=debug_history)
-                if not follow_redirects:
-                    break
-            else:
-                memento = None
-                # The exactness requirements for redirects from memento
-                # playbacks and non-playbacks is different -- even with
-                # strict matching, a memento that redirects to a non-
-                # memento is normal and ok; the target of a redirect will
-                # rarely have been captured at the same time as the
-                # redirect itself. (See 2b)
-                playable = False
-                if response.next and (
-                    (len(history) == 0 and not exact) or
-                    (len(history) > 0 and (previous_was_memento or not exact_redirects))
-                ):
-                    target_url, target_date, _ = _utils.memento_url_data(response.next.url)
-                    # A non-memento redirect is generally taking us to the
-                    # closest-in-time capture of the same URL. Note that is
-                    # NOT the next capture -- i.e. the one that would have
-                    # been produced by an earlier memento redirect -- it's
-                    # just the *closest* one. The first job here is to make
-                    # sure it fits within our target window.
-                    if abs(target_date - original_date).total_seconds() <= target_window:
-                        # The redirect will point to the closest-in-time
-                        # SURT URL, which will often not be an exact URL
-                        # match. If we aren't looking for exact matches,
-                        # then just assume wherever we're redirecting to is
-                        # ok. Otherwise, try to sanity-check the URL.
-                        if exact_redirects:
-                            # FIXME: what should *really* happen here, if
-                            # we want exactness, is a CDX search for the
-                            # next-int-time capture of the exact URL we
-                            # redirected to. I'm not totally sure how
-                            # great that is (also it seems high overhead to
-                            # do a search in the middle of this series of
-                            # memento lookups), so just do a loose URL
-                            # check for now.
-                            current_nice_url = protocol_and_www.sub('', current_url).casefold()
-                            target_nice_url = protocol_and_www.sub('', target_url).casefold()
-                            playable = current_nice_url == target_nice_url
-                        else:
-                            playable = True
-
-                if not playable:
-                    read_and_close(response)
-                    message = response.headers.get('X-Archive-Wayback-Runtime-Error', '')
-                    if (
-                        ('AdministrativeAccessControlException' in message) or
-                        ('URL has been excluded' in response.text)
-                    ):
-                        raise BlockedSiteError(f'{url} is blocked from access')
-                    elif (
-                        ('RobotAccessControlException' in message) or
-                        ('robots.txt' in response.text)
-                    ):
-                        raise BlockedByRobotsError(f'{url} is blocked by robots.txt')
-                    elif message:
-                        raise MementoPlaybackError(f'Memento at {url} could not be played: {message}')
-                    elif response.ok:
-                        # TODO: Raise more specific errors for the possible
-                        # cases here. We *should* only arrive here when
-                        # there's a redirect and:
-                        # - `exact` is true.
-                        # - `exact_redirects` is true and the redirect was
-                        #   not exact.
-                        # - The target URL is outside `target_window`.
-                        raise MementoPlaybackError(f'Memento at {url} could not be played')
-                    elif response.status_code == 404:
-                        raise NoMementoError(f'The URL {url} has no mementos and was never archived')
+        try:
+            # Make the request
+            response = self.session.get(memento_url)
+        
+            # Check if it's actually a memento response
+            if not is_memento_response(response):
+                if not exact:
+                    # Try to find the closest memento
+                    search_results = list(self.search(
+                        target_url,
+                        limit=10,
+                        from_date=_utils.timestamp_to_datetime(formatted_timestamp) - 
+                                 _utils.timedelta(seconds=target_window),
+                        to_date=_utils.timestamp_to_datetime(formatted_timestamp) + 
+                               _utils.timedelta(seconds=target_window)
+                    ))
+                
+                    if search_results:
+                        # Find closest result
+                        target_dt = _utils.timestamp_to_datetime(formatted_timestamp)
+                        closest_record = min(search_results, 
+                                           key=lambda r: abs((r.timestamp - target_dt).total_seconds()))
+                    
+                        # Retry with closest memento
+                        memento_url = _utils.format_memento_url(
+                            url=closest_record.url,
+                            timestamp=closest_record.timestamp,
+                            mode=mode_string
+                        )
+                        response = self.session.get(memento_url)
+                    
+                        if not is_memento_response(response):
+                            raise MementoPlaybackError(f"Could not retrieve memento for {target_url}")
                     else:
-                        raise MementoPlaybackError(f'{response.status_code} error while loading '
-                                                   f'memento at {url}')
+                        raise NoMementoError(f"No mementos found for {target_url}")
+                else:
+                    raise MementoPlaybackError(f"Could not retrieve memento for {target_url}")
 
-            if response.next:
-                previous_was_memento = is_memento
-                read_and_close(response)
+            # Parse memento datetime from headers
+            memento_datetime = _utils.parse_timestamp(response.headers.get('Memento-Datetime', ''))
+        
+            # Handle redirects in view mode
+            redirect_url = None
+            if follow_redirects and mode_string == Mode.view.value:
+                redirect_url = detect_view_mode_redirect(response, memento_datetime)
+            
+                if redirect_url:
+                    # Follow the redirect
+                    redirect_response = self.session.get(redirect_url)
+                
+                    if is_memento_response(redirect_response):
+                        response = redirect_response
+                        memento_datetime = _utils.parse_timestamp(
+                            response.headers.get('Memento-Datetime', ''))
+                    elif not exact_redirects:
+                        # Try to find closest memento for redirect target
+                        redirect_parsed = _utils.parse_memento_url(redirect_url)
+                        if redirect_parsed:
+                            search_results = list(self.search(
+                                redirect_parsed['url'],
+                                limit=10,
+                                from_date=memento_datetime - _utils.timedelta(seconds=target_window),
+                                to_date=memento_datetime + _utils.timedelta(seconds=target_window)
+                            ))
+                        
+                            if search_results:
+                                closest_record = min(search_results, 
+                                                   key=lambda r: abs((r.timestamp - memento_datetime).total_seconds()))
+                            
+                                redirect_memento_url = _utils.format_memento_url(
+                                    url=closest_record.url,
+                                    timestamp=closest_record.timestamp,
+                                    mode=mode_string
+                                )
+                                redirect_response = self.session.get(redirect_memento_url)
+                            
+                                if is_memento_response(redirect_response):
+                                    response = redirect_response
+                                    memento_datetime = _utils.parse_timestamp(
+                                        response.headers.get('Memento-Datetime', ''))
 
-                # Wayback sometimes has circular memento redirects ¯\_(ツ)_/¯
-                urls.add(response.url)
-                if response.next.url in urls:
-                    raise MementoPlaybackError(f'Memento at {url} is circular')
+            # Parse links from headers
+            raw_links = _utils.parse_memento_links(response.headers.get('Link', ''))
+            links = clean_memento_links(raw_links, mode_string)
 
-                # All requests are included in `debug_history`, but
-                # `history` only shows redirects that were mementos.
-                debug_history.append(response.url)
-                if is_memento:
-                    history.append(memento)
-                response = self.session.send(response.next, allow_redirects=False)
-            else:
-                break
-
-        return memento
+            # Create and return Memento object
+            return Memento(
+                url=target_url,
+                timestamp=memento_datetime,
+                mode=mode_string,
+                response=response,
+                links=links
+            )
+        
+        except requests.exceptions.RequestException as e:
+            raise MementoPlaybackError(f"Failed to retrieve memento: {e}")
