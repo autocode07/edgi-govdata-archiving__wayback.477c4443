@@ -533,7 +533,7 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
 
         # No default backoff on the first retry.
         if retries > 0:
-            delay = max(self.backoff * 2 ** (retries - 1), delay)
+            delay = max(self.backoff * (retries - 1), delay)
 
         return delay
 
