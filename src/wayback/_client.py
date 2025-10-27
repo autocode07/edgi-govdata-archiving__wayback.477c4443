@@ -246,10 +246,6 @@ def clean_memento_links(links, mode):
     -------
     dict
     """
-    if links is None:
-        return {}
-    elif not isinstance(links, dict):
-        return TypeError(f'links should be a dict, not {type(links)}')
 
     result = {}
     for key, value in links.items():
