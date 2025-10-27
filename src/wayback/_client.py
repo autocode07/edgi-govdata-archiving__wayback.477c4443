@@ -207,7 +207,7 @@ def detect_view_mode_redirect(response, current_date):
             )
             \1                                # End quote
             [\s|>]                            # Space before another attribute or end of element
-        ''', response.text, re.VERBOSE | re.IGNORECASE)
+        ''', response.text, re.IGNORECASE | re.VERBOSE)
 
         if redirect_match:
             redirect_url = redirect_match.group(2)
