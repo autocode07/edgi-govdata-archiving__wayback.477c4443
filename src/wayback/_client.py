@@ -508,10 +508,6 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
         if isinstance(error, WaybackSession.retryable_errors):
             return True
         elif isinstance(error, ConnectionError):
-            # ConnectionErrors from requests actually wrap a whole family of
-            # more detailed errors from urllib3, so we need to do some string
-            # checking to determine whether the error is retryable.
-            text = str(error)
             # NOTE: we have also seen this, which may warrant retrying:
             # `requests.exceptions.ConnectionError: ('Connection aborted.',
             # RemoteDisconnected('Remote end closed connection without
