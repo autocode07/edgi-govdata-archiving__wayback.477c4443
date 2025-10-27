@@ -262,14 +262,6 @@ class RateLimit:
         if self._minimum_wait == 0:
             return
 
-        with self._lock:
-            current_time = time.time()
-            idle_time = current_time - self._last_call_time
-            if idle_time < self._minimum_wait:
-                time.sleep(self._minimum_wait - idle_time)
-
-            self._last_call_time = time.time()
-
     def __enter__(self) -> None:
         self.wait()
 
