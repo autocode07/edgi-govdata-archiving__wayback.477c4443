@@ -440,12 +440,6 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
         retries = 0
 
         url = urlparse(request.url)
-        for path, limit in self.rate_limts.items():
-            if url.path.startswith(path):
-                rate_limit = limit
-                break
-        else:
-            rate_limit = DEFAULT_MEMENTO_RATE_LIMIT
 
         while True:
             retry_delay = 0
