@@ -551,7 +551,7 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
 
 # TODO: add retry, backoff, cross_thread_backoff, and rate_limit options that
 # create a custom instance of urllib3.utils.Retry
-class WaybackClient(_utils.DepthCountedContext):
+class WaybackClient():
     """
     A client for retrieving data from the Internet Archive's Wayback Machine.
 
