@@ -401,6 +401,37 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
     # just the error type. See `should_retry_error()`.
     handleable_errors = (ConnectionError,) + retryable_errors
 
+    def should_retry(self, response):
+        return response.status_code in self.retryable_statuses
+
+    def should_retry_error(self, error):
+        if isinstance(error, WaybackSession.retryable_errors):
+            return True
+        elif isinstance(error, ConnectionError):
+            # ConnectionErrors from requests actually wrap a whole family of
+            # more detailed errors from urllib3, so we need to do some string
+            # checking to determine whether the error is retryable.
+            text = str(error)
+            # NOTE: we have also seen this, which may warrant retrying:
+            # `requests.exceptions.ConnectionError: ('Connection aborted.',
+            # RemoteDisconnected('Remote end closed connection without
+            # response'))`
+            if 'NewConnectionError' in text or 'Max retries' in text:
+                return True
+
+        return False
+
+    def reset(self):
+        "Reset any network connections the session is using."
+        # Close really just closes all the adapters in `self.adapters`. We
+        # could do that directly, but `self.adapters` is not documented/public,
+        # so might be somewhat risky.
+        self.close(disable=False)
+        # Re-build the standard adapters. See:
+        # https://github.com/kennethreitz/requests/blob/v2.22.0/requests/sessions.py#L415-L418
+        self.mount('https://', requests.adapters.HTTPAdapter())
+        self.mount('http://', requests.adapters.HTTPAdapter())
+
     def __init__(self, retries=6, backoff=2, timeout=60, user_agent=None,
                  search_calls_per_second=DEFAULT_CDX_RATE_LIMIT,
                  memento_calls_per_second=DEFAULT_MEMENTO_RATE_LIMIT,
@@ -432,6 +463,23 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
         # get more fancy with log filtering, since we *expect* lots of retries
         # with Wayback's APIs, but urllib3 logs a warning on every retry:
         # https://github.com/urllib3/urllib3/blob/5b047b645f5f93900d5e2fc31230848c25eb1f5f/src/urllib3/connectionpool.py#L730-L737
+
+    # Customize `request` in order to set a default timeout from the session.
+    # We can't do this in `send` because `request` always passes a `timeout`
+    # keyword to `send`. Inside `send`, we can't tell the difference between a
+    # user explicitly requesting no timeout and not setting one at all.
+    def request(self, method, url, **kwargs):
+        """
+        Perform an HTTP request using this session. For arguments and return
+        values, see:
+        https://requests.readthedocs.io/en/latest/api/#requests.Session.request
+
+        If the ``timeout`` keyword argument is not set, it will default to the
+        session's ``timeout`` attribute.
+        """
+        if 'timeout' not in kwargs:
+            kwargs['timeout'] = self.timeout
+        return super().request(method, url, **kwargs)
 
     # Customize the built-in `send()` with retryability and rate limiting.
     def send(self, request: requests.PreparedRequest, **kwargs):
@@ -484,43 +532,6 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
             time.sleep(retry_delay)
             retries += 1
 
-    # Customize `request` in order to set a default timeout from the session.
-    # We can't do this in `send` because `request` always passes a `timeout`
-    # keyword to `send`. Inside `send`, we can't tell the difference between a
-    # user explicitly requesting no timeout and not setting one at all.
-    def request(self, method, url, **kwargs):
-        """
-        Perform an HTTP request using this session. For arguments and return
-        values, see:
-        https://requests.readthedocs.io/en/latest/api/#requests.Session.request
-
-        If the ``timeout`` keyword argument is not set, it will default to the
-        session's ``timeout`` attribute.
-        """
-        if 'timeout' not in kwargs:
-            kwargs['timeout'] = self.timeout
-        return super().request(method, url, **kwargs)
-
-    def should_retry(self, response):
-        return response.status_code in self.retryable_statuses
-
-    def should_retry_error(self, error):
-        if isinstance(error, WaybackSession.retryable_errors):
-            return True
-        elif isinstance(error, ConnectionError):
-            # ConnectionErrors from requests actually wrap a whole family of
-            # more detailed errors from urllib3, so we need to do some string
-            # checking to determine whether the error is retryable.
-            text = str(error)
-            # NOTE: we have also seen this, which may warrant retrying:
-            # `requests.exceptions.ConnectionError: ('Connection aborted.',
-            # RemoteDisconnected('Remote end closed connection without
-            # response'))`
-            if 'NewConnectionError' in text or 'Max retries' in text:
-                return True
-
-        return False
-
     def get_retry_delay(self, retries, response=None):
         delay = 0
 
@@ -536,17 +547,6 @@ class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
             delay = max(self.backoff * 2 ** (retries - 1), delay)
 
         return delay
-
-    def reset(self):
-        "Reset any network connections the session is using."
-        # Close really just closes all the adapters in `self.adapters`. We
-        # could do that directly, but `self.adapters` is not documented/public,
-        # so might be somewhat risky.
-        self.close(disable=False)
-        # Re-build the standard adapters. See:
-        # https://github.com/kennethreitz/requests/blob/v2.22.0/requests/sessions.py#L415-L418
-        self.mount('https://', requests.adapters.HTTPAdapter())
-        self.mount('http://', requests.adapters.HTTPAdapter())
 
 
 # TODO: add retry, backoff, cross_thread_backoff, and rate_limit options that
