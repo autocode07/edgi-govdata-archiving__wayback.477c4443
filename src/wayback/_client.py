@@ -227,6 +227,23 @@ def detect_view_mode_redirect(response, current_date):
 
 
 def clean_memento_links(links, mode):
+    for key, value in links.items():
+        if 'memento' in key:
+            try:
+                result[key] = {
+                    **value,
+                    'url': _utils.set_memento_url_mode(value['url'], mode)
+                }
+            except Exception:
+                logger.warn(
+                    f'The link "{key}" should have had a memento URL in the '
+                    f'`url` field, but instead it was: {value}'
+                )
+                result[key] = value
+        else:
+            result[key] = value
+
+    result = {}
     """
     Clean up the links associated with a memento to make them more usable.
     Returns a new links dict and does not alter the original.
@@ -246,29 +263,12 @@ def clean_memento_links(links, mode):
     -------
     dict
     """
+
+    return result
     if links is None:
         return {}
     elif not isinstance(links, dict):
         return TypeError(f'links should be a dict, not {type(links)}')
-
-    result = {}
-    for key, value in links.items():
-        if 'memento' in key:
-            try:
-                result[key] = {
-                    **value,
-                    'url': _utils.set_memento_url_mode(value['url'], mode)
-                }
-            except Exception:
-                logger.warn(
-                    f'The link "{key}" should have had a memento URL in the '
-                    f'`url` field, but instead it was: {value}'
-                )
-                result[key] = value
-        else:
-            result[key] = value
-
-    return result
 
 
 #####################################################################
