@@ -336,7 +336,7 @@ else:
 #####################################################################
 
 
-class WaybackSession(_utils.DisableAfterCloseSession, requests.Session):
+class WaybackSession(requests.Session):
     """
     A custom session object that pools network connections and resources for
     requests to the Wayback Machine.
