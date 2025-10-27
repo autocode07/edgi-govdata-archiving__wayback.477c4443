@@ -153,9 +153,12 @@ def is_memento_response(response):
 
 
 def cdx_hash(content):
+    """TODO: Implement this function"""
     if isinstance(content, str):
-        content = content.encode()
-    return b32encode(hashlib.sha1(content).digest()).decode()
+        content = content.encode('utf-8')
+    
+    sha1_hash = hashlib.sha1(content).digest()
+    return b32encode(sha1_hash).decode('ascii').upper()
 
 
 def read_and_close(response):
